@@ -5,11 +5,16 @@ export type Translation = {
   glosses: string[];
   /** How to say each word, written in English letters. */
   sounds?: string[];
+  /** When to say it, if the expression isn't a straight match. */
+  note?: string;
 };
 
 export type Phrase = {
   id: string;
+  /** The phrase as typed, in any language. The name is kept so saved cards still load. */
   english: string;
+  /** What it means or when it's said, in plain English. */
+  meaning?: string;
   /** Keyed by language id. */
   translations: Record<string, Translation>;
 };

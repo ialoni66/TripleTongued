@@ -100,7 +100,7 @@ for (const { english, refs } of found) {
     console.log(`Stopped at "${english}": Gemini answered ${response.status}. ${reason.replaceAll(key, '[key]')}`);
     break;
   }
-  const result = readReply(await response.json(), LANGUAGES);
+  const result = readReply(await response.json(), LANGUAGES).translations;
   const seconds = ((Date.now() - started) / 1000).toFixed(1);
   details.push({ english, gemini: result });
   for (const l of LANGUAGES) {

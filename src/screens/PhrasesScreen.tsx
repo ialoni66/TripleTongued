@@ -41,7 +41,7 @@ export function PhrasesScreen({ languages, phrases, onChange, request, onRequest
     try {
       const key = await readGeminiKey();
       if (!key) throw new Error('Add your Gemini key in Settings first.');
-      const found = await translate(key, english, empty);
+      const { meaning, translations: found } = await translate(key, english, empty);
       setDraft((now) => {
         // Ignore an answer for a phrase that has since been closed or reworded.
         if (!now || now.id !== draft.id || now.english.trim() !== english) return now;
@@ -49,7 +49,7 @@ export function PhrasesScreen({ languages, phrases, onChange, request, onRequest
         for (const [id, t] of Object.entries(found)) {
           if (!translations[id]?.text.trim()) translations[id] = t;
         }
-        return { ...now, translations };
+        return { ...now, translations, meaning: now.meaning?.trim() ? now.meaning : meaning };
       });
       const missed = empty.filter((l) => !found[l.id]).map((l) => l.name);
       setNotice(
@@ -101,11 +101,18 @@ export function PhrasesScreen({ languages, phrases, onChange, request, onRequest
     if (!draft) return;
     const old = draft.translations[languageId] ?? { text: '', glosses: [] };
     const next = {
+      ...old,
       text,
       glosses: realignNotes(old.text, old.glosses, text),
       sounds: realignNotes(old.text, old.sounds ?? [], text),
     };
     setDraft({ ...draft, translations: { ...draft.translations, [languageId]: next } });
+  };
+
+  const setUsage = (languageId: string, note: string) => {
+    if (!draft) return;
+    const old = draft.translations[languageId] ?? { text: '', glosses: [] };
+    setDraft({ ...draft, translations: { ...draft.translations, [languageId]: { ...old, note } } });
   };
 
   const setNote = (languageId: string, key: 'glosses' | 'sounds', index: number, value: string) => {
@@ -130,16 +137,28 @@ export function PhrasesScreen({ languages, phrases, onChange, request, onRequest
 
       {draft ? (
         <>
-          <Text style={styles.section}>Phrase in English</Text>
+          <Text style={styles.section}>Phrase, in any language</Text>
           <View style={styles.card}>
             <TextInput
-              style={styles.input}
+              style={[styles.input, isRightToLeft(draft.english) && styles.rtlText]}
               value={draft.english}
               onChangeText={(english) => setDraft({ ...draft, english })}
               placeholder="Where is the station?"
               placeholderTextColor={colors.muted}
-              accessibilityLabel="Phrase in English"
+              accessibilityLabel="Phrase"
               maxLength={MAX_PHRASE_LENGTH}
+            />
+          </View>
+          <Text style={styles.section}>Meaning (optional)</Text>
+          <View style={styles.card}>
+            <TextInput
+              style={styles.input}
+              value={draft.meaning ?? ''}
+              onChangeText={(meaning) => setDraft({ ...draft, meaning })}
+              placeholder="When you'd say it"
+              placeholderTextColor={colors.muted}
+              accessibilityLabel="Meaning"
+              multiline
             />
           </View>
           <TextButton
@@ -196,6 +215,15 @@ export function PhrasesScreen({ languages, phrases, onChange, request, onRequest
                       )}
                     </View>
                   ))}
+                  <TextInput
+                    style={styles.usage}
+                    value={t?.note ?? ''}
+                    onChangeText={(note) => setUsage(l.id, note)}
+                    placeholder="Usage note (optional)"
+                    placeholderTextColor={colors.muted}
+                    accessibilityLabel={`Usage note for ${l.name}`}
+                    multiline
+                  />
                 </View>
               </View>
             );
@@ -277,6 +305,7 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: colors.border,
   },
+  usage: { minHeight: 44, fontSize: 16, color: colors.text, paddingTop: 10 },
   name: { fontSize: 18, fontWeight: '600', color: colors.text, paddingTop: 8 },
   muted: { fontSize: 14, color: colors.muted },
   actions: { flexDirection: 'row', gap: 16 },

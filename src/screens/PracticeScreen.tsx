@@ -1,10 +1,11 @@
-import { useRef, useState } from 'react';
-import { Animated, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Language, showsPronunciation } from '../languages';
 import { isRightToLeft, Phrase, splitWords } from '../phrases';
 import { TextButton } from '../TextButton';
 import { colors } from '../theme';
+import { useFlip } from '../useFlip';
 
 type Props = {
   languages: Language[];
@@ -18,7 +19,7 @@ export function PracticeScreen({ languages, phrases, onAddPhrase, onEdit }: Prop
   const [index, setIndex] = useState(0);
   /** 0 is the English side, then one side per language. */
   const [side, setSide] = useState(0);
-  const width = useRef(new Animated.Value(1)).current;
+  const card = useFlip();
 
   const current = Math.min(index, Math.max(phrases.length - 1, 0));
   const phrase = phrases[current];
@@ -33,16 +34,7 @@ export function PracticeScreen({ languages, phrases, onAddPhrase, onEdit }: Prop
     setSide(0);
   };
 
-  const turn = (change: () => void) => {
-    const to = (toValue: number) =>
-      Animated.timing(width, { toValue, duration: 130, useNativeDriver: Platform.OS !== 'web' });
-    to(0).start(() => {
-      change();
-      to(1).start();
-    });
-  };
-
-  const flip = () => turn(() => (side < filled.length ? setSide(side + 1) : goTo(current + 1)));
+  const flip = () => card.flip(() => (side < filled.length ? setSide(side + 1) : goTo(current + 1)));
 
   return (
     <ScrollView contentContainerStyle={styles.content}>
@@ -60,9 +52,9 @@ export function PracticeScreen({ languages, phrases, onAddPhrase, onEdit }: Prop
           <Text style={styles.muted}>
             Phrase {current + 1} of {phrases.length}
           </Text>
-          <Animated.View style={{ transform: [{ scaleX: width }] }}>
+          <Animated.View ref={card.ref} style={card.style}>
             <Pressable style={styles.card} onPress={flip} accessibilityRole="button">
-              <Text style={styles.label}>{translation ? language.name : 'English'}</Text>
+              <Text style={styles.label}>{translation ? language.name : 'Phrase'}</Text>
 
               {translation ? (
                 <>
@@ -77,10 +69,17 @@ export function PracticeScreen({ languages, phrases, onAddPhrase, onEdit }: Prop
                       </View>
                     ))}
                   </View>
-                  <Text style={styles.muted}>{phrase.english}</Text>
+                  {!!translation.note?.trim() && <Text style={styles.usage}>{translation.note.trim()}</Text>}
+                  <View>
+                    <Text style={styles.muted}>{phrase.english}</Text>
+                    {!!phrase.meaning?.trim() && <Text style={styles.muted}>{phrase.meaning.trim()}</Text>}
+                  </View>
                 </>
               ) : (
-                <Text style={styles.english}>{phrase.english}</Text>
+                <View style={styles.front}>
+                  <Text style={styles.english}>{phrase.english}</Text>
+                  {!!phrase.meaning?.trim() && <Text style={styles.muted}>{phrase.meaning.trim()}</Text>}
+                </View>
               )}
 
               <Text style={styles.hint}>
@@ -127,6 +126,8 @@ const styles = StyleSheet.create({
   word: { fontSize: 30, color: colors.text },
   gloss: { fontSize: 14, color: colors.muted },
   sound: { fontSize: 14, color: colors.accent, fontStyle: 'italic' },
+  front: { gap: 12 },
+  usage: { fontSize: 15, color: colors.text, textAlign: 'center' },
   muted: { fontSize: 15, color: colors.muted, textAlign: 'center' },
   hint: { fontSize: 13, color: colors.muted },
   nav: { flexDirection: 'row', justifyContent: 'space-between' },
