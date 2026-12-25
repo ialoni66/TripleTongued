@@ -13,6 +13,7 @@ import {
 } from '../languages';
 import { Backup } from '../components/Backup';
 import { GeminiKey } from '../components/GeminiKey';
+import { WidgetScript } from '../components/WidgetScript';
 import { TextButton } from '../TextButton';
 import { colors } from '../theme';
 
@@ -175,6 +176,7 @@ export function SettingsScreen({ languages, onChange }: Props) {
 
       <GeminiKey />
       <Backup />
+      <WidgetScript />
     </ScrollView>
   );
 }
