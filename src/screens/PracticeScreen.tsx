@@ -1,0 +1,127 @@
+import { useRef, useState } from 'react';
+import { Animated, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import { Language, showsPronunciation } from '../languages';
+import { isRightToLeft, Phrase, splitWords } from '../phrases';
+import { TextButton } from '../TextButton';
+import { colors } from '../theme';
+
+type Props = {
+  languages: Language[];
+  phrases: Phrase[];
+  onAddPhrase: () => void;
+};
+
+export function PracticeScreen({ languages, phrases, onAddPhrase }: Props) {
+  const [index, setIndex] = useState(0);
+  /** 0 is the English side, then one side per language. */
+  const [side, setSide] = useState(0);
+  const width = useRef(new Animated.Value(1)).current;
+
+  const current = Math.min(index, Math.max(phrases.length - 1, 0));
+  const phrase = phrases[current];
+  const filled = phrase
+    ? languages.filter((l) => phrase.translations[l.id]?.text.trim())
+    : [];
+  const language = filled[side - 1];
+  const translation = language && phrase.translations[language.id];
+
+  const goTo = (next: number) => {
+    setIndex((next + phrases.length) % phrases.length);
+    setSide(0);
+  };
+
+  const turn = (change: () => void) => {
+    const to = (toValue: number) =>
+      Animated.timing(width, { toValue, duration: 130, useNativeDriver: Platform.OS !== 'web' });
+    to(0).start(() => {
+      change();
+      to(1).start();
+    });
+  };
+
+  const flip = () => turn(() => (side < filled.length ? setSide(side + 1) : goTo(current + 1)));
+
+  return (
+    <ScrollView contentContainerStyle={styles.content}>
+      <Text style={styles.title} accessibilityRole="header">
+        Practice
+      </Text>
+
+      {!phrase ? (
+        <View style={styles.empty}>
+          <Text style={styles.muted}>Add a phrase to get your first card.</Text>
+          <TextButton label="Add a phrase" onPress={onAddPhrase} />
+        </View>
+      ) : (
+        <>
+          <Text style={styles.muted}>
+            Phrase {current + 1} of {phrases.length}
+          </Text>
+          <Animated.View style={{ transform: [{ scaleX: width }] }}>
+            <Pressable style={styles.card} onPress={flip} accessibilityRole="button">
+              <Text style={styles.label}>{translation ? language.name : 'English'}</Text>
+
+              {translation ? (
+                <>
+                  <View style={[styles.words, isRightToLeft(translation.text) && styles.rtl]}>
+                    {splitWords(translation.text).map((word, i) => (
+                      <View key={i} style={styles.pair}>
+                        <Text style={styles.word}>{word}</Text>
+                        <Text style={styles.gloss}>{translation.glosses[i]?.trim() || ' '}</Text>
+                        {showsPronunciation(language) && (
+                          <Text style={styles.sound}>{translation.sounds?.[i]?.trim() || ' '}</Text>
+                        )}
+                      </View>
+                    ))}
+                  </View>
+                  <Text style={styles.muted}>{phrase.english}</Text>
+                </>
+              ) : (
+                <Text style={styles.english}>{phrase.english}</Text>
+              )}
+
+              <Text style={styles.hint}>
+                {filled.length === 0
+                  ? 'No translations yet'
+                  : side < filled.length
+                    ? `Tap for ${filled[side].name}`
+                    : 'Tap for the next phrase'}
+              </Text>
+            </Pressable>
+          </Animated.View>
+          <View style={styles.nav}>
+            <TextButton label="Previous" onPress={() => goTo(current - 1)} disabled={phrases.length < 2} />
+            <TextButton label="Next" onPress={() => goTo(current + 1)} disabled={phrases.length < 2} />
+          </View>
+        </>
+      )}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: { padding: 16, gap: 12, flexGrow: 1 },
+  title: { fontSize: 34, fontWeight: '700', color: colors.text },
+  empty: { backgroundColor: colors.card, borderRadius: 14, padding: 16, gap: 8 },
+  card: {
+    backgroundColor: colors.card,
+    borderRadius: 18,
+    padding: 20,
+    minHeight: 340,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 16,
+  },
+  label: { fontSize: 13, color: colors.accent, fontWeight: '700', textTransform: 'uppercase' },
+  english: { fontSize: 28, fontWeight: '600', color: colors.text, textAlign: 'center' },
+  words: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: 14, rowGap: 18 },
+  rtl: { flexDirection: 'row-reverse' },
+  pair: { alignItems: 'center', gap: 4 },
+  word: { fontSize: 30, color: colors.text },
+  gloss: { fontSize: 14, color: colors.muted },
+  sound: { fontSize: 14, color: colors.accent, fontStyle: 'italic' },
+  muted: { fontSize: 15, color: colors.muted, textAlign: 'center' },
+  hint: { fontSize: 13, color: colors.muted },
+  nav: { flexDirection: 'row', justifyContent: 'space-between' },
+});
