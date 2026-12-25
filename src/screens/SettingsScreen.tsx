@@ -12,6 +12,7 @@ import {
   showsPronunciation,
 } from '../languages';
 import { Backup } from '../components/Backup';
+import { GeminiKey } from '../components/GeminiKey';
 import { TextButton } from '../TextButton';
 import { colors } from '../theme';
 
@@ -139,17 +140,19 @@ export function SettingsScreen({ languages, onChange }: Props) {
                 onPress={() => onChange(moveLanguage(languages, l.id, 1))}
               />
             </View>
-            <TextButton
-              label={`Pronunciation line: ${showsPronunciation(l) ? 'On' : 'Off'}`}
-              accessibilityLabel={`Pronunciation line for ${l.name}`}
-              onPress={() =>
-                onChange(
-                  languages.map((o) =>
-                    o.id === l.id ? { ...o, pronunciation: !showsPronunciation(l) } : o,
-                  ),
-                )
-              }
-            />
+            <View style={styles.actions}>
+              <TextButton
+                label={`Pronunciation line: ${showsPronunciation(l) ? 'On' : 'Off'}`}
+                accessibilityLabel={`Pronunciation line for ${l.name}`}
+                onPress={() =>
+                  onChange(
+                    languages.map((o) =>
+                      o.id === l.id ? { ...o, pronunciation: !showsPronunciation(l) } : o,
+                    ),
+                  )
+                }
+              />
+            </View>
             <View style={styles.actions}>
               <TextButton
                 label="Rename"
@@ -170,6 +173,7 @@ export function SettingsScreen({ languages, onChange }: Props) {
         );
       })}
 
+      <GeminiKey />
       <Backup />
     </ScrollView>
   );

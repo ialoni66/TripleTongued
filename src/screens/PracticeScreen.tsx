@@ -10,9 +10,11 @@ type Props = {
   languages: Language[];
   phrases: Phrase[];
   onAddPhrase: () => void;
+  /** Opens the card for correction, at one language if one is showing. */
+  onEdit: (request: { phraseId: string; languageId?: string }) => void;
 };
 
-export function PracticeScreen({ languages, phrases, onAddPhrase }: Props) {
+export function PracticeScreen({ languages, phrases, onAddPhrase, onEdit }: Props) {
   const [index, setIndex] = useState(0);
   /** 0 is the English side, then one side per language. */
   const [side, setSide] = useState(0);
@@ -92,6 +94,10 @@ export function PracticeScreen({ languages, phrases, onAddPhrase }: Props) {
           </Animated.View>
           <View style={styles.nav}>
             <TextButton label="Previous" onPress={() => goTo(current - 1)} disabled={phrases.length < 2} />
+            <TextButton
+              label={translation ? `Edit ${language.name}` : 'Edit card'}
+              onPress={() => onEdit({ phraseId: phrase.id, languageId: translation ? language.id : undefined })}
+            />
             <TextButton label="Next" onPress={() => goTo(current + 1)} disabled={phrases.length < 2} />
           </View>
         </>

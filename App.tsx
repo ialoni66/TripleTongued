@@ -17,6 +17,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('Practice');
   const languages = useLanguages();
   const phrases = usePhrases();
+  const [request, setRequest] = useState<{ phraseId: string; languageId?: string } | null>(null);
   const failed = languages.status === 'failed' || phrases.status === 'failed';
   const ready = languages.status === 'ready' && phrases.status === 'ready';
   const saveFailed = languages.saveFailed || phrases.saveFailed;
@@ -40,19 +41,27 @@ export default function App() {
           )}
           {ready && (
             <>
-              {tab === 'Practice' && (
+              {/* Stays mounted so you return to the same side of the same card. */}
+              <View style={[styles.body, tab !== 'Practice' && styles.hidden]}>
                 <PracticeScreen
                   languages={languages.items}
                   phrases={phrases.items}
                   onAddPhrase={() => setTab('Phrases')}
+                  onEdit={(next) => {
+                    setRequest(next);
+                    setTab('Phrases');
+                  }}
                 />
-              )}
+              </View>
               {/* Stays mounted so a half-typed phrase survives a visit to another tab. */}
               <View style={[styles.body, tab !== 'Phrases' && styles.hidden]}>
                 <PhrasesScreen
                   languages={languages.items}
                   phrases={phrases.items}
                   onChange={phrases.setItems}
+                  request={request}
+                  onRequestDone={() => setRequest(null)}
+                  onReturn={() => setTab('Practice')}
                 />
               </View>
               {tab === 'Settings' && (

@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Language, showsPronunciation } from '../languages';
+import { MAX_PHRASE_LENGTH, translate } from '../gemini';
+import { readGeminiKey } from '../geminiKey';
 import { isRightToLeft, newPhrase, Phrase, realignNotes, splitWords } from '../phrases';
 import { TextButton } from '../TextButton';
 import { colors } from '../theme';
@@ -10,18 +12,89 @@ type Props = {
   languages: Language[];
   phrases: Phrase[];
   onChange: (next: Phrase[]) => void;
+  /** Set when a card asked to be corrected. */
+  request: { phraseId: string; languageId?: string } | null;
+  onRequestDone: () => void;
+  onReturn: () => void;
 };
 
-export function PhrasesScreen({ languages, phrases, onChange }: Props) {
+export function PhrasesScreen({ languages, phrases, onChange, request, onRequestDone, onReturn }: Props) {
   const [draft, setDraft] = useState<Phrase | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [filling, setFilling] = useState(false);
+  const [note, setNotice] = useState('');
+
+  const open = (phrase: Phrase) => {
+    setNotice('');
+    setDraft(phrase);
+  };
+
+  // Only fills languages still empty, so nothing you typed is replaced.
+  const fill = async () => {
+    if (!draft) return;
+    const english = draft.english.trim();
+    const empty = shown.filter((l) => !draft.translations[l.id]?.text.trim());
+    if (!english) return;
+    if (empty.length === 0) return setNotice('Every language is already filled in.');
+    setFilling(true);
+    setNotice('');
+    try {
+      const key = await readGeminiKey();
+      if (!key) throw new Error('Add your Gemini key in Settings first.');
+      const found = await translate(key, english, empty);
+      setDraft((now) => {
+        // Ignore an answer for a phrase that has since been closed or reworded.
+        if (!now || now.id !== draft.id || now.english.trim() !== english) return now;
+        const translations = { ...now.translations };
+        for (const [id, t] of Object.entries(found)) {
+          if (!translations[id]?.text.trim()) translations[id] = t;
+        }
+        return { ...now, translations };
+      });
+      const missed = empty.filter((l) => !found[l.id]).map((l) => l.name);
+      setNotice(
+        missed.length ? `Nothing came back for ${missed.join(', ')}.` : 'Filled in. Check each word before saving.',
+      );
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Couldn't fill in the phrase.");
+    } finally {
+      setFilling(false);
+    }
+  };
+
+  /** The one language being corrected, when the editor was opened from a card. */
+  const [only, setOnly] = useState<string | undefined>();
+  const [fromCard, setFromCard] = useState(false);
+
+  useEffect(() => {
+    if (!request) return;
+    const phrase = phrases.find((p) => p.id === request.phraseId);
+    // A half-typed phrase is never thrown away to open another one.
+    if (draft && draft.id !== request.phraseId) {
+      setNotice('Save or cancel this phrase first, then edit the card.');
+    } else if (phrase) {
+      if (!draft) open(phrase);
+      setOnly(request.languageId);
+      setFromCard(true);
+    }
+    onRequestDone();
+  }, [request]);
+
+  const close = () => {
+    setDraft(null);
+    setOnly(undefined);
+    setFromCard(false);
+    if (fromCard) onReturn();
+  };
+
+  const shown = only ? languages.filter((l) => l.id === only) : languages;
 
   const save = () => {
     if (!draft || !draft.english.trim()) return;
     const saved = { ...draft, english: draft.english.trim() };
     const exists = phrases.some((p) => p.id === saved.id);
     onChange(exists ? phrases.map((p) => (p.id === saved.id ? saved : p)) : [...phrases, saved]);
-    setDraft(null);
+    close();
   };
 
   const setText = (languageId: string, text: string) => {
@@ -66,13 +139,20 @@ export function PhrasesScreen({ languages, phrases, onChange }: Props) {
               placeholder="Where is the station?"
               placeholderTextColor={colors.muted}
               accessibilityLabel="Phrase in English"
+              maxLength={MAX_PHRASE_LENGTH}
             />
           </View>
+          <TextButton
+            label={filling ? 'Filling in…' : 'Fill in with Gemini'}
+            onPress={fill}
+            disabled={filling || !draft.english.trim()}
+          />
+          {!!note && <Text style={styles.muted}>{note}</Text>}
           <Text style={styles.muted}>
             Put a space between words, also in Japanese, so each one can have its English match.
           </Text>
 
-          {languages.map((l) => {
+          {shown.map((l) => {
             const t = draft.translations[l.id];
             const words = splitWords(t?.text ?? '');
             const rtl = isRightToLeft(t?.text ?? '');
@@ -121,15 +201,16 @@ export function PhrasesScreen({ languages, phrases, onChange }: Props) {
             );
           })}
 
+          {only && <TextButton label="Show all languages" onPress={() => setOnly(undefined)} />}
           <View style={styles.actions}>
-            <TextButton label="Cancel" onPress={() => setDraft(null)} />
+            <TextButton label="Cancel" onPress={close} />
             <TextButton label="Save phrase" onPress={save} disabled={!draft.english.trim()} />
           </View>
         </>
       ) : (
         <>
           <View style={styles.card}>
-            <TextButton label="Add a phrase" onPress={() => setDraft(newPhrase())} />
+            <TextButton label="Add a phrase" onPress={() => open(newPhrase())} />
           </View>
           {phrases.map((p) => {
             const done = languages.filter((l) => p.translations[l.id]?.text.trim()).length;
@@ -159,7 +240,7 @@ export function PhrasesScreen({ languages, phrases, onChange }: Props) {
                       <TextButton
                         label="Edit"
                         accessibilityLabel={`Edit ${p.english}`}
-                        onPress={() => setDraft(p)}
+                        onPress={() => open(p)}
                       />
                       <TextButton
                         label="Delete"
