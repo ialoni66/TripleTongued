@@ -5,7 +5,8 @@ import { TextButton } from '../TextButton';
 import { colors } from '../theme';
 
 async function scriptText() {
-  const response = await fetch('/LanguagesWidget.js');
+  // The server lets files be reused for an hour; the script must always be the newest.
+  const response = await fetch('/LanguagesWidget.js', { cache: 'no-store' });
   if (!response.ok) throw new Error('not found');
   return new Blob([await response.text()], { type: 'text/plain' });
 }
