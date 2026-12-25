@@ -176,7 +176,7 @@ export function SettingsScreen({ languages, onChange }: Props) {
 
       <GeminiKey />
       <Backup />
-      <WidgetScript />
+      <WidgetScript languages={languages} />
     </ScrollView>
   );
 }

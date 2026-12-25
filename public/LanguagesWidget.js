@@ -1,11 +1,11 @@
 // Languages widget for the Scriptable app.
 // Reads your phrases from the Languages app and shows one card at a time.
 // "Update widget" in the app sends the phrases here; a saved backup also works.
-// Tap the widget to open its phrase, then tap anywhere to go through the languages.
+// The widget shows one phrase at a time, in a random language. Tap it to open that phrase, then tap
+// anywhere to go through the languages.
 // To give a widget one language only, type its name in the widget's "Parameter" box.
 
-const VERSION = 'v12'; // Shown at the foot of the card, to tell which copy is running.
-const MINUTES_PER_CARD = 15; // The soonest we ask for a new card. iPhone has the final say.
+const VERSION = 'v14'; // Shown at the foot of the card, to tell which copy is running.
 const FILE_PATTERN = /^languages-backup.*\.json$/i;
 
 // Fixed light-on-dark colours. White text stays readable on a dark wallpaper,
@@ -59,17 +59,62 @@ function makeCards(data) {
   return cards;
 }
 
-// 3. Choose by the clock.
-const indexForNow = (cards, now) => Math.floor(now / (MINUTES_PER_CARD * 60000)) % cards.length;
+// 3. Choose by the clock, following the choices made under Settings in Languages.
+const DEFAULTS = { language: 'random', order: 'inOrder', minutes: 15, front: 'translation' };
+
+const local = FileManager.local();
+const settingsFile = local.joinPath(local.documentsDirectory(), 'languages-widget-settings.json');
+
+function readSettings() {
+  try {
+    if (local.fileExists(settingsFile)) return { ...DEFAULTS, ...JSON.parse(local.readString(settingsFile)) };
+  } catch (error) {
+    // A damaged file just means the usual choices.
+  }
+  return DEFAULTS;
+}
+const settings = readSettings();
+
+/** A number that looks random but is always the same for the same input. */
+function mix(n) {
+  let x = Math.imul(n ^ (n >>> 16), 0x45d9f3b);
+  x = Math.imul(x ^ (x >>> 16), 0x45d9f3b);
+  return (x ^ (x >>> 16)) >>> 0;
+}
+
+/** Which turn it is, counted in your own time zone so "once a day" changes at midnight. */
+const turnLength = () => (Number(settings.minutes) || DEFAULTS.minutes) * 60000;
+const zoneOffset = (now) => new Date(now).getTimezoneOffset() * 60000;
+const turnAt = (now) => Math.floor((now - zoneOffset(now)) / turnLength());
+
+/**
+ * The phrase and language for this turn. It is worked out from the clock, so a
+ * redraw within the same turn doesn't change it. Shuffled order still shows
+ * every phrase once before any repeats.
+ */
+function cardForTurn(cards, now) {
+  const turn = turnAt(now);
+  const phrases = [...new Set(cards.map((c) => c.phrase))];
+  const round = Math.floor(turn / phrases.length);
+  const order = phrases.map((_, i) => i);
+  if (settings.order === 'shuffled') {
+    for (let i = order.length - 1; i > 0; i--) {
+      const j = mix(round * 1009 + i) % (i + 1);
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+  }
+  const choices = cards.filter((c) => c.phrase === phrases[order[turn % phrases.length]]);
+  return choices[(settings.language === 'turns' ? round : mix(turn)) % choices.length];
+}
 
 // iPhone can be late refreshing a widget, so note what it drew and open that same card.
-const local = FileManager.local();
 const lastShown = local.joinPath(local.documentsDirectory(), 'languages-widget-last.txt');
 
 function rememberedIndex(cards) {
-  if (!local.fileExists(lastShown)) return indexForNow(cards, Date.now());
+  const now = () => cards.indexOf(cardForTurn(cards, Date.now()));
+  if (!local.fileExists(lastShown)) return now();
   const saved = cards.findIndex((c) => `${c.phrase.id}/${c.language.id}` === local.readString(lastShown));
-  return saved >= 0 ? saved : indexForNow(cards, Date.now());
+  return saved >= 0 ? saved : now();
 }
 
 // 4. Draw it.
@@ -269,6 +314,8 @@ async function takeUpdate() {
     const files = FileManager.local();
     const path = files.joinPath(files.documentsDirectory(), 'languages-backup-from-app.json');
     files.writeString(path, JSON.stringify(data));
+    // Kept separately, so a backup saved later doesn't reset your choices.
+    if (data.settings) files.writeString(settingsFile, JSON.stringify(data.settings));
     Pasteboard.copyString('');
     alert.title = 'Widget updated';
     // Newest first, so the phrase you just added is at the top.
@@ -281,6 +328,25 @@ async function takeUpdate() {
   }
   alert.addAction('OK');
   await alert.presentAlert();
+}
+
+/** The front with English only, so you can guess before you tap. */
+function drawFront(widget, phrase) {
+  const add = (text, font, color) => {
+    const label = widget.addText(text);
+    label.font = font;
+    label.textColor = color;
+    label.minimumScaleFactor = 0.5;
+    label.centerAlignText();
+  };
+  widget.addSpacer();
+  add(phrase.english, Font.boldSystemFont(26 * SCALE), INK);
+  if (phrase.meaning) {
+    widget.addSpacer(8);
+    add(phrase.meaning, Font.systemFont(13 * SCALE), MUTED);
+  }
+  widget.addSpacer();
+  add('Tap for the translation', Font.systemFont(11 * SCALE), ACCENT);
 }
 
 async function buildWidget() {
@@ -297,17 +363,21 @@ async function buildWidget() {
       drawMessage(widget, 'No cards yet', 'Add a phrase in Languages, then tap Update widget.');
     } else {
       const wanted = String(args.widgetParameter || '').trim().toLowerCase();
-      const only = cards.filter((c) => c.language.name.toLowerCase() === wanted);
-      const shown = only.length ? only : cards;
-      const card = shown[indexForNow(shown, Date.now())];
-      drawCard(widget, card);
+      // A language typed in the widget's "Parameter" box beats the app's setting.
+      let only = cards.filter((c) => c.language.name.toLowerCase() === wanted);
+      if (!only.length) only = cards.filter((c) => c.language.id === settings.language);
+      const card = cardForTurn(only.length ? only : cards, Date.now());
+      if (settings.front === 'english') drawFront(widget, card.phrase);
+      else drawCard(widget, card);
       tapped = `phrase=${encodeURIComponent(card.phrase.id)}&language=${encodeURIComponent(card.language.id)}`;
       if (config.runsInWidget) local.writeString(lastShown, `${card.phrase.id}/${card.language.id}`);
     }
   } catch (error) {
     drawMessage(widget, "Couldn't read the backup", String(error.message || error));
   }
-  widget.refreshAfterDate = new Date(Date.now() + MINUTES_PER_CARD * 60000);
+  // Ask for a redraw when the next turn starts. iPhone has the final say.
+  const now = Date.now();
+  widget.refreshAfterDate = new Date((turnAt(now) + 1) * turnLength() + zoneOffset(now));
   // A tap runs this script, so the widget needs no "When Interacting" setting.
   const link = URLScheme.forRunningScript();
   widget.url = tapped ? link + (link.includes('?') ? '&' : '?') + tapped : link;
