@@ -4,7 +4,7 @@
 // Tap the widget to open its phrase, then tap anywhere to go through the languages.
 // To give a widget one language only, type its name in the widget's "Parameter" box.
 
-const VERSION = 'v11'; // Shown at the foot of the card, to tell which copy is running.
+const VERSION = 'v12'; // Shown at the foot of the card, to tell which copy is running.
 const MINUTES_PER_CARD = 15; // The soonest we ask for a new card. iPhone has the final say.
 const FILE_PATTERN = /^languages-backup.*\.json$/i;
 
@@ -18,23 +18,33 @@ const PAPER = new Color('#000000');
 // 1. Find the data. Backups can be in iCloud Drive or on the phone itself.
 async function newestBackup() {
   const found = [];
-  for (const open of [() => FileManager.iCloud(), () => FileManager.local()]) {
+  for (const [open, cloud] of [[() => FileManager.iCloud(), true], [() => FileManager.local(), false]]) {
     try {
       const files = open();
       const folder = files.documentsDirectory();
       for (const name of files.listContents(folder)) {
         if (!FILE_PATTERN.test(name)) continue;
         const path = files.joinPath(folder, name);
-        found.push({ files, path, date: files.modificationDate(path) });
+        found.push({ files, path, cloud, date: files.modificationDate(path) });
       }
     } catch (error) {
       // iCloud may be switched off; keep looking in the other place.
     }
   }
-  if (found.length === 0) return null;
-  const { files, path } = found.sort((a, b) => b.date - a.date)[0];
-  if (files.downloadFileFromiCloud) await files.downloadFileFromiCloud(path);
-  return { ...JSON.parse(files.readString(path)), savedOn: found[0].date };
+  // Newest first. If one can't be read, for example because iCloud hasn't
+  // downloaded it yet, carry on to the next copy.
+  found.sort((a, b) => b.date - a.date);
+  let failure = null;
+  for (const { files, path, cloud, date } of found) {
+    try {
+      if (cloud) await files.downloadFileFromiCloud(path);
+      return { ...JSON.parse(files.readString(path)), savedOn: date };
+    } catch (error) {
+      failure = error;
+    }
+  }
+  if (failure) throw failure;
+  return null;
 }
 
 // 2. Turn phrases into cards: one for each language a phrase is filled in for.
