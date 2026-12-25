@@ -11,8 +11,27 @@ async function scriptText() {
   return new Blob([await response.text()], { type: 'text/plain' });
 }
 
+// The script in Scriptable has to be named "Languages" for this link to find it.
+const UPDATE_LINK = 'scriptable:///run/Languages?update=1';
+
+const saved = (key: string) => JSON.parse(localStorage.getItem(key) ?? '[]');
+
 export function WidgetScript() {
   const [message, setMessage] = useState('');
+  const [sent, setSent] = useState(false);
+
+  // Sends phrases and languages only. The Gemini key is never included.
+  const update = () => {
+    const data = JSON.stringify({ languages: saved('languages.v2'), phrases: saved('phrases.v1') });
+    navigator.clipboard.writeText(data).then(
+      () => {
+        setSent(true);
+        setMessage('Phrases copied. If Scriptable did not open, tap Open Scriptable.');
+        location.href = UPDATE_LINK;
+      },
+      () => setMessage("The phrases couldn't be copied."),
+    );
+  };
 
   const copy = () => {
     // iPhone only allows copying straight from the tap, so the download is handed over unfinished.
@@ -28,12 +47,21 @@ export function WidgetScript() {
       <Text style={styles.section}>Home Screen widget</Text>
       <View style={styles.card}>
         <View style={styles.row}>
+          <TextButton label="Update widget" onPress={update} />
+        </View>
+        {sent && (
+          <View style={styles.row}>
+            <TextButton label="Open Scriptable" onPress={() => (location.href = UPDATE_LINK)} />
+          </View>
+        )}
+        <View style={styles.row}>
           <TextButton label="Copy widget script" onPress={copy} />
         </View>
         {!!message && <Text style={styles.text}>{message}</Text>}
       </View>
       <Text style={styles.note}>
-        Needs the free Scriptable app. After adding phrases, save a new backup into the Scriptable folder.
+        Needs the free Scriptable app, with the script named Languages. After adding phrases, tap Update
+        widget.
       </Text>
     </View>
   );

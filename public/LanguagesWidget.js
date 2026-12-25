@@ -1,9 +1,10 @@
 // Languages widget for the Scriptable app.
-// Reads the newest backup from the Languages app and shows one card at a time.
+// Reads your phrases from the Languages app and shows one card at a time.
+// "Update widget" in the app sends the phrases here; a saved backup also works.
 // Tap the widget to open its phrase, then tap anywhere to go through the languages.
 // To give a widget one language only, type its name in the widget's "Parameter" box.
 
-const VERSION = 'v8'; // Shown at the foot of the card, to tell which copy is running.
+const VERSION = 'v11'; // Shown at the foot of the card, to tell which copy is running.
 const MINUTES_PER_CARD = 15; // The soonest we ask for a new card. iPhone has the final say.
 const FILE_PATTERN = /^languages-backup.*\.json$/i;
 
@@ -174,7 +175,7 @@ function cardLines(phrase, language, position, count) {
     }
     for (const part of wrap(translation.note || '', 40)) add(part, 15, MUTED, 26);
   } else {
-    add('Not added yet', 26, MUTED, 96, 'Fill it in, then save a new backup');
+    add('Not added yet', 26, MUTED, 96, 'Fill it in, then tap Update widget');
   }
   add('', 1, MUTED, 28);
   for (const part of wrap(phrase.english, 32)) add(part, 20, INK, 30);
@@ -238,6 +239,40 @@ async function showLargeCard() {
   return true;
 }
 
+// 6. Take the phrases that the app's "Update widget" button put on the clipboard.
+// The clipboard is read when that button opens the script, or when you run the
+// script yourself with the play button. A tap on the widget never reads it.
+function phrasesOnClipboard() {
+  try {
+    const data = JSON.parse(Pasteboard.pasteString() || '');
+    return Array.isArray(data.languages) && Array.isArray(data.phrases);
+  } catch (error) {
+    return false;
+  }
+}
+
+async function takeUpdate() {
+  const alert = new Alert();
+  try {
+    const data = JSON.parse(Pasteboard.pasteString() || '');
+    if (!Array.isArray(data.languages) || !Array.isArray(data.phrases)) throw new Error('not phrases');
+    const files = FileManager.local();
+    const path = files.joinPath(files.documentsDirectory(), 'languages-backup-from-app.json');
+    files.writeString(path, JSON.stringify(data));
+    Pasteboard.copyString('');
+    alert.title = 'Widget updated';
+    // Newest first, so the phrase you just added is at the top.
+    const names = data.phrases.map((p) => `• ${p.english}`).reverse();
+    alert.title = `Widget updated: ${names.length} phrases`;
+    alert.message = names.join('\n');
+  } catch (error) {
+    alert.title = "Couldn't update";
+    alert.message = 'Go back to Languages, tap Update widget again, and allow pasting if asked.';
+  }
+  alert.addAction('OK');
+  await alert.presentAlert();
+}
+
 async function buildWidget() {
   const widget = new ListWidget();
   widget.backgroundColor = PAPER;
@@ -247,9 +282,9 @@ async function buildWidget() {
     const data = await newestBackup();
     const cards = data ? makeCards(data) : [];
     if (!data) {
-      drawMessage(widget, 'No backup yet', 'In Languages, tap Save backup and put the file in the Scriptable folder.');
+      drawMessage(widget, 'No backup yet', 'In Languages, open Settings and tap Update widget.');
     } else if (cards.length === 0) {
-      drawMessage(widget, 'No cards yet', 'Add a phrase in Languages, then save a new backup.');
+      drawMessage(widget, 'No cards yet', 'Add a phrase in Languages, then tap Update widget.');
     } else {
       const wanted = String(args.widgetParameter || '').trim().toLowerCase();
       const only = cards.filter((c) => c.language.name.toLowerCase() === wanted);
@@ -271,6 +306,8 @@ async function buildWidget() {
 
 if (config.runsInWidget) {
   Script.setWidget(await buildWidget());
+} else if ((args.queryParameters || {}).update || (!(args.queryParameters || {}).phrase && phrasesOnClipboard())) {
+  await takeUpdate();
 } else {
   let shown = false;
   try {
