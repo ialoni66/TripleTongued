@@ -5,7 +5,7 @@
 // anywhere to go through the languages.
 // To give a widget one language only, type its name in the widget's "Parameter" box.
 
-const VERSION = 'v14'; // Shown at the foot of the card, to tell which copy is running.
+const VERSION = 'v15'; // Shown at the foot of the card, to tell which copy is running.
 const FILE_PATTERN = /^languages-backup.*\.json$/i;
 
 // Fixed light-on-dark colours. White text stays readable on a dark wallpaper,
@@ -120,20 +120,44 @@ function rememberedIndex(cards) {
 // 4. Draw it.
 const isRightToLeft = (text) => /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.test(text);
 
-/** Groups word columns into rows that fit the widget's width. */
-function intoRows(columns, limit) {
-  const rows = [[]];
-  let used = 0;
-  for (const column of columns) {
-    const width = Math.max(column.word.length * 1.6, column.english.length, column.say.length) + 2;
-    if (used + width > limit && rows[rows.length - 1].length) {
-      rows.push([]);
-      used = 0;
+// Roughly the space inside each widget, in points, after the margins.
+const ROOM = {
+  small: { width: 134, height: 134 },
+  medium: { width: 306, height: 134 },
+  large: { width: 306, height: 322 },
+  extraLargePortrait: { width: 306, height: 600 },
+};
+
+/** A rough width for a line of text. Japanese and Chinese characters are square. */
+const textWidth = (text, size) =>
+  [...text].reduce((sum, c) => sum + (/[\u3000-\u9FFF\uFF00-\uFF60]/.test(c) ? 1 : 0.58), 0) * size;
+
+/** Finds the biggest text at which the language name and every word fit. */
+function fit(columns, showSounds, room) {
+  let layout;
+  for (let tenths = 18; tenths >= 5; tenths--) {
+    const scale = tenths / 10;
+    const title = 10 * Math.min(scale, 1.4);
+    const word = 24 * scale;
+    const small = Math.max(8, 12 * scale);
+    const rows = [[]];
+    let used = 0;
+    let widest = 0;
+    for (const column of columns) {
+      const width = Math.max(textWidth(column.word, word), textWidth(column.english, small), textWidth(column.say, small));
+      widest = Math.max(widest, width);
+      if (rows[rows.length - 1].length && used + 10 + width > room.width) {
+        rows.push([]);
+        used = 0;
+      }
+      used += (rows[rows.length - 1].length ? 10 : 0) + width;
+      rows[rows.length - 1].push(column);
     }
-    rows[rows.length - 1].push(column);
-    used += width;
+    const rowHeight = word * 1.2 + small * 1.2 * (showSounds ? 2 : 1) + 4;
+    layout = { rows, title, word, small };
+    if (widest <= room.width && title * 1.2 + 4 + rows.length * rowHeight <= room.height) break;
   }
-  return rows;
+  return layout;
 }
 
 // The larger widgets get bigger text.
@@ -171,15 +195,13 @@ function columnsFor({ language, translation }) {
 }
 
 function drawCard(widget, card) {
-  const { phrase, language, translation } = card;
-  line(widget, language.name.toUpperCase(), Font.boldSystemFont(10 * SCALE), ACCENT);
+  const { language, translation } = card;
+  const { columns, showSounds } = columnsFor(card);
+  const { rows, title, word, small } = fit(columns, showSounds, ROOM[config.widgetFamily] || ROOM.medium);
+  line(widget, language.name.toUpperCase(), Font.boldSystemFont(title), ACCENT);
   widget.addSpacer();
 
-  const { columns, showSounds } = columnsFor(card);
   const rtl = isRightToLeft(translation.text);
-  const rows = intoRows(columns, 44 / SCALE);
-  const small = rows.length > 1;
-
   for (const row of rows) {
     const across = widget.addStack();
     across.layoutHorizontally();
@@ -190,16 +212,15 @@ function drawCard(widget, card) {
       if (i > 0) across.addSpacer(10);
       const down = across.addStack();
       down.layoutVertically();
-      line(down, column.word, Font.semiboldSystemFont((small ? 17 : 24) * SCALE), INK);
-      line(down, column.english || ' ', Font.systemFont((small ? 9 : 12) * SCALE), MUTED);
-      if (showSounds) line(down, column.say || ' ', Font.italicSystemFont((small ? 9 : 12) * SCALE), ACCENT);
+      line(down, column.word, Font.semiboldSystemFont(word), INK);
+      line(down, column.english || ' ', Font.systemFont(small), MUTED);
+      if (showSounds) line(down, column.say || ' ', Font.italicSystemFont(small), ACCENT);
     });
     across.addSpacer();
     widget.addSpacer(4);
   }
 
   widget.addSpacer();
-  line(widget, phrase.english, Font.systemFont(12 * SCALE), MUTED);
 }
 
 // 5. The full-screen card, shown when you tap the widget or run the script.
