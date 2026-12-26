@@ -1,0 +1,161 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Widget preview</title>
+<style>
+  body { margin: 0; padding: 16px; background: #1b2430; color: #fff; font-family: -apple-system, "Segoe UI", sans-serif; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 16px; }
+  select, button { font: inherit; padding: 4px 8px; }
+  h2 { font-size: 13px; font-weight: 600; opacity: .8; margin: 14px 0 6px; }
+  .widget { display: flex; flex-direction: column; justify-content: center; box-sizing: border-box; overflow: hidden; border-radius: 22px; }
+  .stack { display: flex; flex-direction: row; align-items: flex-start; min-width: 0; flex-shrink: 1; }
+  .stack.vertical { flex-direction: column; }
+  .widget > .stack { align-self: stretch; }
+  .text { line-height: 1.2; white-space: pre-wrap; max-width: 100%; }
+  .one { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #error { color: #ffb4b4; white-space: pre-wrap; }
+</style>
+<div class="controls">
+  <label>Phrase <select id="phrase"></select></label>
+  <label>Language <select id="language"></select></label>
+  <label>Front <select id="front"><option value="translation">Translation</option><option value="english">English only</option></select></label>
+  <label>Use my backup <input type="file" id="file" accept=".json"></label>
+</div>
+<div id="error"></div>
+<div id="out"></div>
+<script>
+const t = (text, glosses, sounds) => ({ text, glosses: glosses.split('|'), sounds: sounds.split('|') });
+let data = {
+  languages: [['ar','Arabic'],['ru','Russian'],['es','Spanish'],['pl','Polish'],['ja','Japanese']].map(([id,name]) => ({ id, name })),
+  phrases: [
+    { id: 't', english: 'Where is the toilet?', translations: {
+      ru: t('Где находится туалет?', 'where|is located|toilet', 'GDYE|nakh-O-dit-sya|too-a-LYET') } },
+    { id: 'e', english: 'Enjoy', translations: {
+      ar: t('صحتين', 'two healths', 'sah-TAYN'), ru: t('Приятного аппетита', 'pleasant|appetite', 'pree-YAHT-no-vah|ah-pee-TEE-tah'),
+      es: t('Buen provecho', 'good|benefit', 'bwehn|pro-VEH-cho'), pl: t('Smacznego', 'tasty', 'smach-NEH-go'), ja: t('召し上がれ', 'please eat', 'meh-shee-ah-gah-reh') } },
+    { id: 's', english: 'Where is the nearest train station, please?', translations: {
+      ar: t('وين أقرب محطة قطار، لو سمحت؟', 'where|nearest|station|train|if|you allow', 'wayn|A-rab|ma-HAT-tet|a-TAR|law|sa-MAHT'),
+      pl: t('Gdzie jest najbliższa stacja kolejowa, proszę?', 'where|is|nearest|station|railway|please', 'gjeh|yest|nai-BLEEZH-sha|STAH-tsya|ko-le-YO-va|PRO-sheh'),
+      ja: t('最寄り の 駅 は どこ です か', 'nearest|of|station|as for|where|is|?', 'mo-yo-ree|no|eh-kee|wah|do-ko|dess|kah') } },
+  ],
+};
+
+// iPhone 12 widget sizes, in points.
+const SIZES = { accessoryRectangular: [160, 72], accessoryCircular: [72, 72], small: [158, 158], medium: [338, 158], large: [338, 354] };
+const NAMES = { accessoryRectangular: 'LOCK SCREEN, rectangular', accessoryCircular: 'LOCK SCREEN, circular' };
+
+/** Stand-ins for the parts of Scriptable the widget script draws with. */
+class Color { constructor(hex) { this.hex = hex; } }
+const font = (weight, style) => (size) => ({ weight, style, size });
+const Font = { systemFont: font(400), mediumSystemFont: font(500), semiboldSystemFont: font(600), boldSystemFont: font(700), italicSystemFont: font(400, 'italic') };
+
+function box(el) {
+  return {
+    el,
+    addStack() { const child = document.createElement('div'); child.className = 'stack'; el.append(child); return box(child); },
+    layoutVertically() { el.classList.add('vertical'); },
+    layoutHorizontally() { el.classList.remove('vertical'); },
+    addSpacer(n) { const s = document.createElement('div'); s.dataset.spacer = n ?? ''; el.append(s); },
+    addText(text) {
+      const node = document.createElement('div');
+      node.className = 'text';
+      node.textContent = text;
+      node.dir = 'auto';
+      el.append(node);
+      return {
+        set font(f) { Object.assign(node.style, { fontSize: f.size + 'px', fontWeight: f.weight, fontStyle: f.style || 'normal' }); },
+        set textColor(c) { node.style.color = c.hex; },
+        set lineLimit(n) { if (n === 1) node.classList.add('one'); },
+        set minimumScaleFactor(f) { node.dataset.min = f; },
+        centerAlignText() { node.style.textAlign = 'center'; node.style.alignSelf = 'stretch'; },
+      };
+    },
+  };
+}
+
+/** Flexible spacers make their stacks stretch, as they do on iPhone. */
+function settle(widget) {
+  for (const s of widget.querySelectorAll('[data-spacer]')) {
+    s.style.flex = s.dataset.spacer === '' ? `1 0 ${s.parentElement.classList.contains('vertical') ? 0 : 8}px` : `0 0 ${s.dataset.spacer}px`;
+    if (s.dataset.spacer !== '') continue;
+    for (let p = s.parentElement; p !== widget; p = p.parentElement) {
+      if (p.classList.contains('vertical')) continue;
+      if (p.parentElement === widget || p.parentElement.classList.contains('vertical')) p.style.alignSelf = 'stretch';
+      else p.style.flex = '1 1 auto';
+    }
+  }
+  // Report anything that ends up cut off.
+  requestAnimationFrame(() => {
+    const cut = [...widget.querySelectorAll('.one')].filter((n) => n.scrollWidth > n.clientWidth).map((n) => n.textContent);
+    widget.dataset.cut = cut.join(', ');
+  });
+  // Shrink single lines to fit, down to the limit the script allows.
+  for (const node of widget.querySelectorAll('.text[data-min]')) {
+    const full = parseFloat(node.style.fontSize);
+    for (let size = full; node.scrollWidth > node.clientWidth && size > full * node.dataset.min; size -= 0.5) node.style.fontSize = size + 'px';
+  }
+}
+
+async function draw(source, family, phrase, language, front) {
+  const element = document.createElement('div');
+  element.className = 'widget';
+  element.style.width = SIZES[family][0] + 'px';
+  element.style.height = SIZES[family][1] + 'px';
+  if (family.startsWith('accessory')) Object.assign(element.style, { borderRadius: '10px', background: '#0b1a55' });
+  class ListWidget {
+    constructor() {
+      element.replaceChildren();
+      Object.assign(this, box(element));
+    }
+    set backgroundColor(c) { element.style.background = c.hex; }
+    setPadding(t, r, b, l) { element.style.padding = `${t}px ${l}px ${b}px ${r}px`; }
+  }
+  const backup = JSON.stringify({ languages: data.languages, phrases: [phrase] });
+  const disk = { documentsDirectory: () => '', listContents: () => ['languages-backup-preview.json'], joinPath: (a, b) => b, modificationDate: () => new Date(),
+    readString: (p) => (p.includes('settings') ? JSON.stringify({ front }) : backup), writeString() {}, fileExists: (p) => p.includes('settings') };
+  const globals = { Color, Font, ListWidget, FileManager: { local: () => disk, iCloud: () => disk }, config: { runsInWidget: true, widgetFamily: family },
+    args: { widgetParameter: language }, URLScheme: { forRunningScript: () => 'scriptable:///run/Languages' }, Script: { setWidget() {}, complete() {} } };
+  const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+  await new AsyncFunction(...Object.keys(globals), source)(...Object.values(globals));
+  return element;
+}
+
+const el = (id) => document.getElementById(id);
+const options = (select, list) => select.replaceChildren(...list.map(([value, label]) => new Option(label, value)));
+
+async function render() {
+  const source = await (await fetch('/widget.js')).text();
+  const phrase = data.phrases.find((p) => p.id === el('phrase').value);
+  const out = el('out');
+  out.replaceChildren();
+  el('error').textContent = '';
+  try {
+    for (const family of Object.keys(SIZES)) {
+      const title = document.createElement('h2');
+      title.textContent = NAMES[family] || `HOME SCREEN, ${family}`;
+      const widget = await draw(source, family, phrase, el('language').value, el('front').value);
+      out.append(title, widget);
+      settle(widget);
+    }
+  } catch (error) {
+    el('error').textContent = error.stack;
+  }
+}
+
+function fillPhrase() {
+  const phrase = data.phrases.find((p) => p.id === el('phrase').value);
+  const before = el('language').value;
+  const have = data.languages.filter((l) => phrase.translations[l.id]?.text.trim());
+  options(el('language'), have.map((l) => [l.name, l.name]));
+  if (have.some((l) => l.name === before)) el('language').value = before;
+  render();
+}
+function load() {
+  options(el('phrase'), data.phrases.map((p) => [p.id, p.english]));
+  fillPhrase();
+}
+el('phrase').onchange = fillPhrase;
+el('language').onchange = el('front').onchange = render;
+el('file').onchange = async () => { data = JSON.parse(await el('file').files[0].text()); load(); };
+load();
+</script>

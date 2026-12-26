@@ -5,7 +5,7 @@
 // anywhere to go through the languages.
 // To give a widget one language only, type its name in the widget's "Parameter" box.
 
-const VERSION = 'v15'; // Shown at the foot of the card, to tell which copy is running.
+const VERSION = 'v18'; // Shown at the foot of the card, to tell which copy is running.
 const FILE_PATTERN = /^languages-backup.*\.json$/i;
 
 // Fixed light-on-dark colours. White text stays readable on a dark wallpaper,
@@ -125,39 +125,70 @@ const ROOM = {
   small: { width: 134, height: 134 },
   medium: { width: 306, height: 134 },
   large: { width: 306, height: 322 },
+  accessoryRectangular: { width: 160, height: 72 }, // Lock Screen
   extraLargePortrait: { width: 306, height: 600 },
 };
 
-/** A rough width for a line of text. Japanese and Chinese characters are square. */
+/** A generous width for a line of text, so that estimates err on the roomy side. */
 const textWidth = (text, size) =>
-  [...text].reduce((sum, c) => sum + (/[\u3000-\u9FFF\uFF00-\uFF60]/.test(c) ? 1 : 0.58), 0) * size;
+  [...text].reduce((sum, c) => {
+    if (/[\u3000-\u9FFF\uFF00-\uFF60]/.test(c)) return sum + 1.05; // Japanese and Chinese are square.
+    return sum + (c !== c.toLowerCase() ? 0.75 : 0.64);
+  }, 0) * size;
 
-/** Finds the biggest text at which the language name and every word fit. */
+/**
+ * Finds the biggest text at which every word sits in its own column without
+ * being cut off. Returns null if that would make the words too small to read.
+ */
 function fit(columns, showSounds, room) {
-  let layout;
-  for (let tenths = 18; tenths >= 5; tenths--) {
+  // Keeps a margin, since iPhone adds space at both ends of each row.
+  const width = room.width - 24;
+  for (let tenths = 18; tenths >= 7; tenths--) {
     const scale = tenths / 10;
-    const title = 10 * Math.min(scale, 1.4);
     const word = 24 * scale;
-    const small = Math.max(8, 12 * scale);
+    const small = Math.max(10, 12 * scale);
     const rows = [[]];
     let used = 0;
     let widest = 0;
     for (const column of columns) {
-      const width = Math.max(textWidth(column.word, word), textWidth(column.english, small), textWidth(column.say, small));
-      widest = Math.max(widest, width);
-      if (rows[rows.length - 1].length && used + 10 + width > room.width) {
+      const own = Math.max(textWidth(column.word, word), textWidth(column.english, small), textWidth(column.say, small));
+      widest = Math.max(widest, own);
+      if (rows[rows.length - 1].length && used + 12 + own > width) {
         rows.push([]);
         used = 0;
       }
-      used += (rows[rows.length - 1].length ? 10 : 0) + width;
+      used += (rows[rows.length - 1].length ? 12 : 0) + own;
       rows[rows.length - 1].push(column);
     }
     const rowHeight = word * 1.2 + small * 1.2 * (showSounds ? 2 : 1) + 4;
-    layout = { rows, title, word, small };
-    if (widest <= room.width && title * 1.2 + 4 + rows.length * rowHeight <= room.height) break;
+    // The two flexible gaps around the words, then the rows.
+    if (widest <= width && 18 + rows.length * rowHeight <= room.height) return { rows, word, small };
   }
-  return layout;
+  return null;
+}
+
+/** Text that wraps onto as many lines as it needs, so nothing turns into "…". */
+function paragraph(widget, text, font, color) {
+  const label = widget.addText(text);
+  label.font = font;
+  label.textColor = color;
+  label.minimumScaleFactor = 0.5;
+  label.centerAlignText();
+}
+
+/** For long phrases: the whole phrase, then how to say it, then what it means. */
+function drawLong(widget, columns, showSounds, room) {
+  const phrase = columns.map((c) => c.word).join(' ');
+  const say = showSounds ? columns.map((c) => c.say).filter(Boolean).join(' ') : '';
+  const english = columns.map((c) => c.english).filter(Boolean).join(' · ');
+  const lines = (text, size) => (text ? Math.ceil(textWidth(text, size) / (room.width - 8)) : 0);
+  let size = 30;
+  while (size > 12 && 20 + (lines(phrase, size) + (lines(say, size * 0.65) + lines(english, size * 0.6)) * 0.65) * size * 1.25 > room.height) size--;
+  widget.addSpacer();
+  paragraph(widget, phrase, Font.semiboldSystemFont(size), INK);
+  if (say) paragraph(widget, say, Font.italicSystemFont(Math.max(11, size * 0.65)), ACCENT);
+  if (english) paragraph(widget, english, Font.systemFont(Math.max(10, size * 0.6)), MUTED);
+  widget.addSpacer();
 }
 
 // The larger widgets get bigger text.
@@ -195,10 +226,12 @@ function columnsFor({ language, translation }) {
 }
 
 function drawCard(widget, card) {
-  const { language, translation } = card;
+  const { translation } = card;
   const { columns, showSounds } = columnsFor(card);
-  const { rows, title, word, small } = fit(columns, showSounds, ROOM[config.widgetFamily] || ROOM.medium);
-  line(widget, language.name.toUpperCase(), Font.boldSystemFont(title), ACCENT);
+  const room = ROOM[config.widgetFamily] || ROOM.medium;
+  const layout = fit(columns, showSounds, room);
+  if (!layout) return drawLong(widget, columns, showSounds, room);
+  const { rows, word, small } = layout;
   widget.addSpacer();
 
   const rtl = isRightToLeft(translation.text);
@@ -209,18 +242,56 @@ function drawCard(widget, card) {
     // Arabic and Hebrew read right to left, so the first word goes on the right.
     const ordered = rtl ? [...row].reverse() : row;
     ordered.forEach((column, i) => {
-      if (i > 0) across.addSpacer(10);
+      if (i > 0) across.addSpacer(12);
       const down = across.addStack();
       down.layoutVertically();
-      line(down, column.word, Font.semiboldSystemFont(word), INK);
-      line(down, column.english || ' ', Font.systemFont(small), MUTED);
-      if (showSounds) line(down, column.say || ' ', Font.italicSystemFont(small), ACCENT);
+      const cell = (text, font, color) => {
+        const label = down.addText(text);
+        label.font = font;
+        label.textColor = color;
+        label.lineLimit = 1;
+        label.minimumScaleFactor = 0.6;
+      };
+      const locked = String(config.widgetFamily).startsWith('accessory');
+      cell(column.word, Font.semiboldSystemFont(word), INK);
+      cell(column.english || ' ', Font.systemFont(small), locked ? INK : MUTED);
+      if (showSounds) cell(column.say || ' ', Font.italicSystemFont(small), locked ? INK : ACCENT);
     });
     across.addSpacer();
     widget.addSpacer(4);
   }
 
   widget.addSpacer();
+}
+
+/**
+ * Lock Screen widgets are tiny: the rectangular one is about a quarter of the
+ * medium Home Screen widget. Short phrases keep a column per word. Longer ones
+ * show the phrase and how to say it on wrapped lines, and a tap shows the rest.
+ */
+function drawLock(widget, card, front) {
+  const add = (text, font, lines) => {
+    const label = widget.addText(text);
+    label.font = font;
+    label.textColor = INK; // The Lock Screen washes out other colours.
+    label.lineLimit = lines;
+    label.minimumScaleFactor = 0.5;
+    label.centerAlignText();
+  };
+  if (config.widgetFamily === 'accessoryInline') return add(card.translation.text, Font.systemFont(12), 1);
+  if (config.widgetFamily === 'accessoryCircular') return add(card.translation.text, Font.boldSystemFont(16), 3);
+  if (front === 'english') return add(card.phrase.english, Font.semiboldSystemFont(17), 3);
+
+  const { columns, showSounds } = columnsFor(card);
+  if (fit(columns, showSounds, ROOM.accessoryRectangular)) return drawCard(widget, card);
+
+  const say = showSounds ? columns.map((c) => c.say).filter(Boolean).join(' ') : '';
+  const english = columns.map((c) => c.english).filter(Boolean).join(' · ');
+  const long = card.translation.text.length > 30;
+  add(card.translation.text, Font.semiboldSystemFont(long ? 13 : 17), 2);
+  if (say) add(say, Font.italicSystemFont(long ? 10 : 12), 2);
+  // The English only fits when the other two are short.
+  if (english && card.translation.text.length <= 18 && say.length <= 26) add(english, Font.systemFont(11), 1);
 }
 
 // 5. The full-screen card, shown when you tap the widget or run the script.
@@ -372,8 +443,11 @@ function drawFront(widget, phrase) {
 
 async function buildWidget() {
   const widget = new ListWidget();
-  widget.backgroundColor = PAPER;
-  widget.setPadding(12, 12, 12, 12);
+  const locked = String(config.widgetFamily).startsWith('accessory');
+  // The Lock Screen has no room for margins and draws its own background.
+  if (!locked) widget.backgroundColor = PAPER;
+  const margin = locked ? 0 : 12;
+  widget.setPadding(margin, margin, margin, margin);
   let tapped = '';
   try {
     const data = await newestBackup();
@@ -388,7 +462,8 @@ async function buildWidget() {
       let only = cards.filter((c) => c.language.name.toLowerCase() === wanted);
       if (!only.length) only = cards.filter((c) => c.language.id === settings.language);
       const card = cardForTurn(only.length ? only : cards, Date.now());
-      if (settings.front === 'english') drawFront(widget, card.phrase);
+      if (locked) drawLock(widget, card, settings.front);
+      else if (settings.front === 'english') drawFront(widget, card.phrase);
       else drawCard(widget, card);
       tapped = `phrase=${encodeURIComponent(card.phrase.id)}&language=${encodeURIComponent(card.language.id)}`;
       if (config.runsInWidget) local.writeString(lastShown, `${card.phrase.id}/${card.language.id}`);

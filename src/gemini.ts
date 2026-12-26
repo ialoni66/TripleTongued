@@ -32,7 +32,7 @@ export function buildRequest(english: string, languages: Pick<Language, 'id' | '
       note: {
         type: 'string',
         description:
-          'One short English sentence on usage, only if this differs from the original in who says it, when or how. Otherwise empty.',
+          'Short English usage note. If you used slang, give the standard or polite way to say it, and who not to use the slang with. Otherwise, only say how this differs from the original in who says it, when or how. Empty if neither applies.',
       },
     },
     required: ['words', 'note'],
@@ -51,7 +51,10 @@ export function buildRequest(english: string, languages: Pick<Language, 'id' | '
     store: false,
     generation_config: { thinking_level: 'minimal' },
     input: [
-      'The phrase below may be in any language. For each target language, give what a local would actually say in the same situation, in natural everyday speech.',
+      'The phrase below may be in any language. For each target language, imagine you are a local, in the place where that language or variety is spoken, chatting with a friend your own age.',
+      'How would you say this there, out loud? If a language name includes a country or region, speak the way people do there.',
+      'If the phrase is casual, idiomatic or slang-prone, use the common current expression or slang rather than textbook wording. Never invent slang, and if unsure use the everyday standard phrase.',
+      'For directions, emergencies, health, money, official matters or talking to strangers, stay clear and polite, with no slang.',
       'Translate the purpose of the phrase, not its words. Where no true equivalent exists, give the closest customary expression and say so in the note.',
       `Languages: ${languages.map((l) => l.name).join(', ')}.`,
       ...(languages.some((l) => /arabic/i.test(l.name))
